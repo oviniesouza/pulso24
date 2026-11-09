@@ -2,37 +2,44 @@ name: Supabase Keep-Alive
 
 on:
   schedule:
-    # Executa a cada 3 dias às 10:00 UTC (07:00 horário de Brasília)
-    - cron: '0 10 */3 * *'
+    # Executa 2 vezes por dia: às 06:00 UTC (03:00 BRT) e 18:00 UTC (15:00 BRT)
+    # Garante atividade constante e diária no PostgreSQL para nunca cair na regra de inatividade
+    - cron: '0 6,18 * * *'
   workflow_dispatch: # Permite disparar manualmente pelo botão "Run workflow" no GitHub
 
 jobs:
   ping-supabase:
-    name: Ping Supabase Database
+    name: Keep Database Active
     runs-on: ubuntu-latest
     steps:
-      - name: Send keep-alive request
+      - name: Send read and write activity to Supabase
         env:
           INPUT_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
         run: |
           SUPABASE_URL="https://egmxgdvnxrjlrfajufdf.supabase.co"
           DEFAULT_KEY="sb_publishable_O1F3u_HUBtSHmu24N8Up9A_FOcQ083d"
           API_KEY="${INPUT_KEY:-$DEFAULT_KEY}"
+          NOW_UTC=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
           
-          echo "Disparando ping para o Supabase..."
-          
-          # Executa o curl sem travar o runner caso o host esteja temporariamente indisponível
-          HTTP_STATUS=$(curl -s -o /dev/null -w "%{http_code}" -X GET "${SUPABASE_URL}/rest/v1/tenants?select=id&limit=1" \
+          echo "1. Disparando consulta de leitura (SELECT)..."
+          HTTP_READ=$(curl -s -o /dev/null -w "%{http_code}" -X GET "${SUPABASE_URL}/rest/v1/tenants?select=id,name&limit=5" \
             -H "apikey: ${API_KEY}" \
             -H "Authorization: Bearer ${API_KEY}" || echo "000")
+          echo "Status do SELECT: $HTTP_READ"
           
-          echo "Status retornado: $HTTP_STATUS"
+          echo "2. Disparando transacao real de escrita no banco (UPDATE/PATCH)..."
+          HTTP_WRITE=$(curl -s -o /dev/null -w "%{http_code}" -X PATCH "${SUPABASE_URL}/rest/v1/saas_expenses?id=eq.9f1dc8a6-21c5-47b8-a5ba-fcd4b970106c" \
+            -H "apikey: ${API_KEY}" \
+            -H "Authorization: Bearer ${API_KEY}" \
+            -H "Content-Type: application/json" \
+            -H "Prefer: return=minimal" \
+            -d "{\"updated_at\": \"${NOW_UTC}\"}" || echo "000")
+          echo "Status do PATCH: $HTTP_WRITE"
           
-          if [ "$HTTP_STATUS" -ge 200 ] && [ "$HTTP_STATUS" -lt 300 ]; then
-            echo "✅ Sucesso! O Supabase registrou a atividade e zerou o contador de inatividade."
-          elif [ "$HTTP_STATUS" = "000" ]; then
-            echo "⚠️ Não foi possível conectar ao servidor (provavelmente o projeto está pausado no painel do Supabase)."
-            echo "Acesse https://supabase.com/dashboard/project/egmxgdvnxrjlrfajufdf para reativar."
+          if [ "$HTTP_WRITE" = "204" ] || [ "$HTTP_WRITE" = "200" ]; then
+            echo "✅ Sucesso absoluto! O banco registrou leitura e gravacao reais no PostgreSQL."
+          elif [ "$HTTP_READ" = "000" ]; then
+            echo "⚠️ Servidor inacessivel no momento."
           else
-            echo "⚠️ Supabase respondeu com status $HTTP_STATUS. A tentativa de conexao foi enviada."
+            echo "ℹ️ Requisicao concluida (Read: $HTTP_READ, Write: $HTTP_WRITE)."
           fi
