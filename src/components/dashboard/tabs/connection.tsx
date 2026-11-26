@@ -37,6 +37,8 @@ export function ConnectionTab() {
 
   const [instanceName, setInstanceName] = useState(activeTenant.whatsapp_instance_name);
   const [showQr, setShowQr] = useState(false);
+  const [qrBase64, setQrBase64] = useState<string | null>(null);
+  const [realPairingCode, setRealPairingCode] = useState<string | null>(null);
   const [isGenerating, setIsGenerating] = useState(false);
   const [generationStep, setGenerationStep] = useState<string | null>(null);
   const [countdown, setCountdown] = useState(45);
@@ -48,6 +50,7 @@ export function ConnectionTab() {
   useEffect(() => {
     setInstanceName(activeTenant.whatsapp_instance_name);
     setShowQr(false);
+    setQrBase64(null);
   }, [activeTenant]);
 
   // Contagem regressiva do QR Code
@@ -56,24 +59,34 @@ export function ConnectionTab() {
     if (showQr && countdown > 0) {
       timer = setInterval(() => setCountdown((c) => c - 1), 1000);
     } else if (countdown === 0 && showQr) {
-      setCountdown(45); // Auto-refresh do QR
+      handleGenerateQr(); // Auto-refresh do QR real
     }
     return () => clearInterval(timer);
   }, [showQr, countdown]);
 
-  const handleGenerateQr = () => {
+  const handleGenerateQr = async () => {
     setIsGenerating(true);
-    setGenerationStep(`Criando/conectando à instância '${instanceName}' na Evolution API...`);
+    setGenerationStep(`Buscando QR Code real da instância '${instanceName}' na Evolution API...`);
 
-    setTimeout(() => {
-      setGenerationStep('Gerando canal seguro e chave de pareamento WhatsApp...');
-      setTimeout(() => {
-        setIsGenerating(false);
-        setGenerationStep(null);
+    try {
+      const res = await fetch(`/api/whatsapp/connect?instance=${encodeURIComponent(instanceName || 'pulso24_oficial')}`);
+      const data = await res.json();
+      if (data.success && data.base64) {
+        setQrBase64(data.base64);
+        setRealPairingCode(data.pairingCode || null);
         setShowQr(true);
         setCountdown(45);
-      }, 700);
-    }, 600);
+      } else {
+        setFeedback(`Erro ao gerar QR Code: ${data.error || 'Verifique o status da Evolution API'}`);
+        setTimeout(() => setFeedback(null), 4000);
+      }
+    } catch (err: any) {
+      setFeedback(`Erro de rede: ${err.message}`);
+      setTimeout(() => setFeedback(null), 4000);
+    } finally {
+      setIsGenerating(false);
+      setGenerationStep(null);
+    }
   };
 
   const handleSimulateScan = async () => {
@@ -284,32 +297,20 @@ export function ConnectionTab() {
 
                 {/* Display do QR Code com Moldura Profissional */}
                 <div className="flex flex-col sm:flex-row items-center gap-5 justify-center py-2">
-                  <div className="relative p-3 bg-white rounded-xl shadow-2xl flex items-center justify-center">
-                    {/* Mock Matrix QR Code de Alta Resolução */}
-                    <div className="w-44 h-44 grid grid-cols-9 gap-0.5 p-1">
-                      {Array.from({ length: 81 }).map((_, i) => {
-                        const isCorner =
-                          (i < 27 && i % 9 < 3) || // top-left
-                          (i < 27 && i % 9 > 5) || // top-right
-                          (i > 53 && i % 9 < 3); // bottom-left
-                        const isRandomDark = i % 2 === 0 || i % 5 === 0 || i === 40;
-                        return (
-                          <div
-                            key={i}
-                            className={`w-full h-full rounded-[1px] ${
-                              isCorner || isRandomDark ? 'bg-[#0B0F19]' : 'bg-transparent'
-                            }`}
-                          />
-                        );
-                      })}
-                    </div>
-
-                    {/* Logo Central do WhatsApp */}
-                    <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
-                      <div className="h-10 w-10 rounded-full bg-white border-2 border-[#25D366] flex items-center justify-center shadow-lg">
-                        <WhatsAppIcon size={22} className="text-[#25D366]" />
+                  <div className="relative p-3 bg-white rounded-xl shadow-2xl flex items-center justify-center min-w-[180px] min-h-[180px]">
+                    {qrBase64 ? (
+                      /* Imagem Oficial do QR Code da Evolution API */
+                      <img
+                        src={qrBase64}
+                        alt="QR Code WhatsApp Oficial"
+                        className="w-44 h-44 object-contain rounded-lg"
+                      />
+                    ) : (
+                      <div className="flex flex-col items-center justify-center gap-2 p-6 text-center">
+                        <RefreshCw className="h-6 w-6 text-gray-400 animate-spin" />
+                        <span className="text-[11px] text-gray-500 font-medium">Carregando QR Code...</span>
                       </div>
-                    </div>
+                    )}
                   </div>
 
                   {/* Instruções de Leitura Passo a Passo */}
@@ -329,7 +330,11 @@ export function ConnectionTab() {
                         className="text-[11px] text-emerald-400 hover:text-emerald-300 flex items-center gap-1.5 transition-colors"
                       >
                         {copiedCode ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
-                        {copiedCode ? 'Código copiado!' : 'Usar Código de 8 dígitos (PULS-2490)'}
+                        {copiedCode
+                          ? 'Código copiado!'
+                          : realPairingCode
+                          ? `Usar Código: ${realPairingCode}`
+                          : 'Pareamento via QR Code (Recomendado)'}
                       </button>
                     </div>
                   </div>
@@ -350,7 +355,7 @@ export function ConnectionTab() {
                     variant="outline"
                     size="sm"
                     className="h-10 text-gray-400 hover:text-white"
-                    onClick={() => setCountdown(45)}
+                    onClick={handleGenerateQr}
                   >
                     <RefreshCw className="h-3.5 w-3.5" />
                     Atualizar QR
